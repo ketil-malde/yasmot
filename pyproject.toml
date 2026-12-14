@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yasmot"
+version = "0.11"
+description = "Yet Another Stereo image Multi-Object Tracker"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "LGPL" }
+authors = [
+    { name = "Ketil Malde", email = "ketil@malde.org" },
+]
+keywords = ["object tracking"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+]
+dependencies = [
+    "parse",
+    "scipy",
+]
+
+[project.scripts]
+yasmot = "yasmot.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["yasmot*"]
