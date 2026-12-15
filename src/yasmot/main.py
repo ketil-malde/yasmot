@@ -11,6 +11,7 @@
 #    Extract tracks from video frames/sequential stills
 
 import argparse
+import statistics
 import sys
 from parse import parse
 
@@ -144,11 +145,30 @@ def main():
 
         # print(f'*** Created number of tracks: {len(ts)}, total bboxes {len([b for f in ts for b in f.bblist])}')
 
+        geom_enabled = bool(args.stereo and args.focal_length and args.camera_offset)
+        get_geom = get_geometry(args.focal_length, args.camera_offset, args.fovx, args.fovy) if geom_enabled else None
+
         # maybe eliminate very short tracks?
+        track_geom = {}
         for x in ts:
             tracks_output(f'Track: {x.trackid}')
+            zs, ws, hs = [], [], []
             for b in x.bblist:
-                tracks_output(bbshow(b))
+                if geom_enabled:
+                    g = get_geom(b[0], b[1])
+                    tracks_output(bbshow(b) + f'\t{show_geom(g)}')
+                    if g and g[0]:
+                        zs.append(g[0])
+                        if g[1] is not None: ws.append(g[1])
+                        if g[2] is not None: hs.append(g[2])
+                else:
+                    tracks_output(bbshow(b))
+            if geom_enabled:
+                track_geom[x.trackid] = (
+                    statistics.median(zs) if zs else None,
+                    statistics.median(ws) if ws else None,
+                    statistics.median(hs) if hs else None,
+                )
             tracks_output('')
 
         fs, ss = process_tracks(ts, args.interpolate)
@@ -156,17 +176,27 @@ def main():
         for s in ss:
             cls, prb, res = summarize_probs(ss[s])
             track_ann[s] = cls
-            pred_output(f'track: {s} len: {sum([len(v) for v in ss[s].values()])} prediction: {cls} prob: {prb:.5f} logits: {res}')
+            line = f'track: {s} len: {sum([len(v) for v in ss[s].values()])} prediction: {cls} prob: {prb:.5f} logits: {res}'
+            if geom_enabled:
+                line += f' geom: {show_geom(track_geom.get(s))}'
+            pred_output(line)
 
         if args.stereo:
             # Note that 'label' here replaces class annotation with track number (from process_tracks())
-            output('#frame_id         \txl\tyl\twl\thl\ttrack_l\tprob_l\txr\tyr\twr\thr\ttrack_r\tprob_r\tlabel')
+            header = '#frame_id         \txl\tyl\twl\thl\ttrack_l\tprob_l\txr\tyr\twr\thr\ttrack_r\tprob_r\tlabel'
+            if geom_enabled:
+                header += '\tz-val'
+                if args.fovx or args.fovy: header += '\tsize'
+            output(header)
         else:
             output('#frame_id         \tx\ty\tw\th\ttrack\tprob\tlabel')
         for f in fs:
             for b in f.bboxes:
                 # todo: output class too
-                output(bbshow(b) + f'\t{track_ann[int(getcls(b))]}')
+                line = bbshow(b) + f'\t{track_ann[int(getcls(b))]}'
+                if geom_enabled:
+                    line += f'\t{show_geom(get_geom(b[0], b[1]))}'
+                output(line)
 
     elif args.stereo:  # not tracking, stereo frames
         # just output input_frames (::[Frame])
