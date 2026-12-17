@@ -4,7 +4,7 @@ from datetime import datetime
 from scipy.optimize import linear_sum_assignment
 import numpy as np
 
-from yasmot.metrics import bbdist_track
+from yasmot.metrics import bbdist_track, effective_pos_scale
 from yasmot.definitions import Track
 
 # Used for stereo tracks and consensus annotations
@@ -88,13 +88,81 @@ def predict_track(trk, cur_time=None, time_fn=None):
     return _predict_single(last, bb_prev, time_fn(last.frameid), time_fn(bb_prev.frameid), cur_time)
 
 
-def assign(bbs, tracks, scale, metric, append_threshold=0.1, cur_time=None, time_fn=None):
+def _track_prediction_and_scale(trk, scale, cur_time=None, time_fn=None, velocity=True, dt_ref=None):
+    """Return (predicted_bbox_or_pair, effective_pos_scale_or_pair_or_None)."""
+    last = trk.bblist[-1]
+    if cur_time is None or time_fn is None:
+        return last, None
+
+    if type(last) is tuple:
+        lefts = []
+        rights = []
+        for b in reversed(trk.bblist):
+            if b[0] is not None and len(lefts) < 2:
+                lefts.append(b[0])
+            if b[1] is not None and len(rights) < 2:
+                rights.append(b[1])
+            if len(lefts) == 2 and len(rights) == 2:
+                break
+
+        has_vel_l = velocity and len(lefts) == 2
+        has_vel_r = velocity and len(rights) == 2
+        pred_l = (
+            _predict_single(lefts[0], lefts[1], time_fn(lefts[0].frameid), time_fn(lefts[1].frameid), cur_time)
+            if has_vel_l
+            else (lefts[0] if lefts else None)
+        )
+        pred_r = (
+            _predict_single(rights[0], rights[1], time_fn(rights[0].frameid), time_fn(rights[1].frameid), cur_time)
+            if has_vel_r
+            else (rights[0] if rights else None)
+        )
+        if dt_ref is None:
+            return (pred_l, pred_r), None
+
+        ps_l = (
+            effective_pos_scale(scale, cur_time - time_fn(lefts[0].frameid), has_velocity=has_vel_l, dt_ref=dt_ref)
+            if lefts
+            else scale
+        )
+        ps_r = (
+            effective_pos_scale(scale, cur_time - time_fn(rights[0].frameid), has_velocity=has_vel_r, dt_ref=dt_ref)
+            if rights
+            else scale
+        )
+        return (pred_l, pred_r), (ps_l, ps_r)
+
+    has_vel = velocity and len(trk.bblist) >= 2
+    if has_vel:
+        bb_prev = trk.bblist[-2]
+        pred = _predict_single(last, bb_prev, time_fn(last.frameid), time_fn(bb_prev.frameid), cur_time)
+    else:
+        pred = last
+
+    if dt_ref is None:
+        return pred, None
+
+    ps = effective_pos_scale(scale, cur_time - time_fn(last.frameid), has_velocity=has_vel, dt_ref=dt_ref)
+    return pred, ps
+
+
+def assign(bbs, tracks, scale, metric, append_threshold=0.1, cur_time=None, time_fn=None, velocity=True, dt_ref=None):
     """Assign bbs'es to tracks (which are modified), return remaining bbs'es"""
     tmx = np.empty((len(tracks), len(bbs)))
     for t in range(len(tracks)):
-        pred = predict_track(tracks[t], cur_time=cur_time, time_fn=time_fn)
+        pred, pos_scale = _track_prediction_and_scale(
+            tracks[t],
+            scale,
+            cur_time=cur_time,
+            time_fn=time_fn,
+            velocity=velocity,
+            dt_ref=dt_ref,
+        )
         for b in range(len(bbs)):
-            tmx[t, b] = metric(pred, bbs[b], scale)
+            if pos_scale is not None:
+                tmx[t, b] = metric(pred, bbs[b], scale, pos_scale=pos_scale)
+            else:
+                tmx[t, b] = metric(pred, bbs[b], scale)
     tind, bind = linear_sum_assignment(tmx, maximize=True)
 
     ##################################################
@@ -123,7 +191,7 @@ def assign(bbs, tracks, scale, metric, append_threshold=0.1, cur_time=None, time
     return bbs_rest, tracks, unmatched_tracks
 
 
-def tmatch(bbs, tracks, time_pred, scale, metric, cur_time=None, time_fn=None, archive_stale=False):
+def tmatch(bbs, tracks, time_pred, scale, metric, cur_time=None, time_fn=None, archive_stale=False, velocity=True, dt_ref=None):
 
     # Partition all tracks by time_pred in a single pass
     cur_tracks = []
@@ -135,7 +203,16 @@ def tmatch(bbs, tracks, time_pred, scale, metric, cur_time=None, time_fn=None, a
             stale_tracks.append(t)
 
     # Match new bboxes to active tracks
-    bbs_rest, matched, unmatched = assign(bbs, cur_tracks, scale, metric, cur_time=cur_time, time_fn=time_fn)
+    bbs_rest, matched, unmatched = assign(
+        bbs,
+        cur_tracks,
+        scale,
+        metric,
+        cur_time=cur_time,
+        time_fn=time_fn,
+        velocity=velocity,
+        dt_ref=dt_ref,
+    )
 
     # Recombine: active tracks first (and optionally keep stale tracks in place)
     tracks[:] = matched + unmatched if archive_stale else matched + unmatched + stale_tracks
@@ -182,7 +259,7 @@ def get_time_predicate(cur_frame, max_age, pattern, is_time=False):
     return time_predicate
 
 
-def track(frames, metric=bbdist_track, scale=1.0, max_age=2, framelabel_pattern=None, timestamp=False, velocity=True):
+def track(frames, metric=bbdist_track, scale=1.0, max_age=2, framelabel_pattern=None, timestamp=False, velocity=True, dt_ref=0.1):
     active_tracks = []
     finished_tracks = []
     if framelabel_pattern:
@@ -190,6 +267,8 @@ def track(frames, metric=bbdist_track, scale=1.0, max_age=2, framelabel_pattern=
     else:
         frame_indices = {f.frameid: idx for idx, f in enumerate(frames)}
         def time_fn(frid): return frame_indices[frid]
+
+    eff_dt_ref = dt_ref if (timestamp and framelabel_pattern) else None
 
     for i, f in enumerate(frames):
         # print(f'FrameID {f.frameid} boxes {len(f.bboxes)}')
@@ -209,9 +288,11 @@ def track(frames, metric=bbdist_track, scale=1.0, max_age=2, framelabel_pattern=
                 time_pred,
                 scale,
                 metric,
-                cur_time=cur_val if velocity else None,
-                time_fn=time_fn if velocity else None,
+                cur_time=cur_val,
+                time_fn=time_fn,
                 archive_stale=True,
+                velocity=velocity,
+                dt_ref=eff_dt_ref,
             )  # match bboxes to tracks (tmatch)
             if stale:
                 finished_tracks.extend(reversed(stale))

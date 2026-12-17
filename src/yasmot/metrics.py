@@ -1,4 +1,4 @@
-from math import exp, tan, pi
+from math import exp, sqrt, tan, pi
 
 # manually inlined below for speed
 def deltas(bb1, bb2):
@@ -72,9 +72,26 @@ def edgecorrect(x, w, w2):
         w = w2
     return (x, w)
 
-def bbdist_track(bb1, bb2, scale, occ1=None, occ2=None):  # BBox x BBox -> Float
+def effective_pos_scale(scale, dt, has_velocity=False, dt_ref=0.1, floor=0.2, max_factor=16.0):
+    """Compute elapsed-time-adjusted position variance scale.
+
+    At dt == dt_ref (default 0.1 s, i.e. 10 fps), returns `scale` unchanged.
+    Uninitialized tracks (no velocity estimate yet) scale quadratically with dt
+    (ballistic displacement), while velocity-predicted tracks scale linearly
+    with dt, bounded below by a detector-jitter floor and above by max_factor.
+    """
+    if dt is None or dt <= 0 or dt_ref is None or dt_ref <= 0:
+        return scale
+    ratio = dt / dt_ref
+    factor = floor + (1.0 - floor) * (ratio if has_velocity else ratio ** 2)
+    return scale * min(factor, max_factor)
+
+def bbdist_track(bb1, bb2, scale, occ1=None, occ2=None, pos_scale=None):  # BBox x BBox -> Float
     """Calculate similarity between bboxes across frames,
-       using scale to soften/sharpen the output and outer edges when clipped/occluded."""
+       using scale to soften/sharpen the output and outer edges when clipped/occluded.
+       When pos_scale is provided, position tolerance uses pos_scale while box size
+       tolerance remains anchored to scale, with mild normalization to prevent stale
+       tracks from outscoring fresh ones."""
     x1, y1, w1, h1 = bb1.x, bb1.y, bb1.w, bb1.h
     x2, y2, w2, h2 = bb2.x, bb2.y, bb2.w, bb2.h
 
@@ -86,28 +103,35 @@ def bbdist_track(bb1, bb2, scale, occ1=None, occ2=None):  # BBox x BBox -> Float
     dx, dw = axis_delta(x1, w1, x2, w2, clip_low=clip_lx, clip_high=clip_hx)
     dy, dh = axis_delta(y1, h1, y2, h2, clip_low=clip_ly, clip_high=clip_hy)
 
-    wsq, hsq = w1 * w2 * scale, h1 * h2 * scale
+    pos_s = scale if pos_scale is None else pos_scale
+    wsq_size, hsq_size = w1 * w2 * scale, h1 * h2 * scale
+    wsq_pos, hsq_pos = w1 * w2 * pos_s, h1 * h2 * pos_s
 
     # these are 1 when dx, dy, dw, dh are zero, and zero as they go towards infty
-    xascore = exp(-dw**2 / wsq)
-    yascore = exp(-dh**2 / hsq)
-    ypscore = exp(-dy**2 / hsq)
-    xpscore = exp(-dx**2 / wsq)
+    xascore = exp(-dw**2 / wsq_size)
+    yascore = exp(-dh**2 / hsq_size)
+    ypscore = exp(-dy**2 / hsq_pos)
+    xpscore = exp(-dx**2 / wsq_pos)
 
     pscore = 0.4 + min(0.6, bb1.pr, bb2.pr)
+    age_factor = 1.0 / sqrt(max(1.0, pos_s / scale)) if scale > 0 else 1.0
 
-    return (xpscore * ypscore * xascore * yascore * pscore)
+    return xpscore * ypscore * xascore * yascore * pscore * age_factor
 
-def bbdist_pair(bbsA, bbsB, scale, occA=None, occB=None, sigma_d=0.05):
+def bbdist_pair(bbsA, bbsB, scale, occA=None, occB=None, sigma_d=0.05, pos_scale=None):
     """Similarity between stereo pairs of bboxes across frames.
     Uses a small discount for single-camera pairs and a bounded depth/disparity tie-breaker."""
     aL, aR = bbsA
     bL, bR = bbsB
     occA_l, occA_r = occA if occA is not None else (None, None)
     occB_l, occB_r = occB if occB is not None else (None, None)
+    if type(pos_scale) is tuple:
+        ps_l, ps_r = pos_scale
+    else:
+        ps_l = ps_r = pos_scale
 
-    d1 = None if aL is None or bL is None else bbdist_track(aL, bL, scale, occ1=occA_l, occ2=occB_l)
-    d2 = None if aR is None or bR is None else bbdist_track(aR, bR, scale, occ1=occA_r, occ2=occB_r)
+    d1 = None if aL is None or bL is None else bbdist_track(aL, bL, scale, occ1=occA_l, occ2=occB_l, pos_scale=ps_l)
+    d2 = None if aR is None or bR is None else bbdist_track(aR, bR, scale, occ1=occA_r, occ2=occB_r, pos_scale=ps_r)
 
     if d1 is None and d2 is None:
         return 0.0
