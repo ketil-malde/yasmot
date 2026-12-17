@@ -7,9 +7,12 @@ from yasmot.definitions import BBox, Frame, bbshow
 # Relative coordinates (0-1). Sequence: center_x center_y width height, y (y is from top of frame)
 def tobbx_yolo(fn, l):
     ln = l.strip().split(' ')
-    if len(ln) != 6:
-        raise ValueError(f'Yolo-style annotations but wrong number of parameters: {ln}')
-    return BBox(frameid=fn, x=float(ln[1]), y=float(ln[2]), w=float(ln[3]), h=float(ln[4]), cls=ln[0], pr=float(ln[5]))
+    if len(ln) == 6:
+        return BBox(frameid=fn, x=float(ln[1]), y=float(ln[2]), w=float(ln[3]), h=float(ln[4]), cls=ln[0], pr=float(ln[5]))
+    elif len(ln) == 5:
+        return BBox(frameid=fn, x=float(ln[1]), y=float(ln[2]), w=float(ln[3]), h=float(ln[4]), cls=ln[0], pr=0.5)
+    raise ValueError(f'Yolo-style annotations but wrong number of parameters: {ln}')
+
 
 def parse_yolodir(dirname):
     fs = []
