@@ -49,6 +49,7 @@ c5dd57fc8dcfc3a9d86b5e28abfede17abe24762 python3 -m src.yasmot.main --max-age 2 
 87989c2c5aa74b18f81e31982e3c2542bef6bfb0 python3 -m src.yasmot.main --max-age 0.2 --framelabel-pattern %Y%m%d%H%M%S%f --timestamp -s --shape 1228,1027 tests/stereo1_Left.csv tests/stereo1_Right.csv
 df01523592ad2b99304d428f760d80a79f0f7c36 python3 -m src.yasmot.main -s --no-track -F 0.765 -D 60 --shape 1228,1027 tests/stereo1_Left.csv tests/stereo1_Right.csv
 9dd1e6a3b353c621bf0d38b9abac7df970ac4a30 python3 -m src.yasmot.main -s --no-track -F 0.765 -D 60 --fovx 94.4 --shape 1184,1000 tests/ST357left.csv tests/ST357right.csv
+19fc231feab6f1180d949b4780781a9b2cbd01c4 python3 -m src.yasmot.main -s -w tests/yolo11s-weights.pt --conf 0.25 --timestamp -P %Y%m%d%H%M%S%f.jpg --max-age 0.2 tests/images/Left tests/images/Right
 EOF
 
 exit $status

@@ -21,6 +21,7 @@ classifiers = [
 dependencies = [
     "parse",
     "scipy",
+    "ultralytics>=8.4.123",
 ]
 
 [project.optional-dependencies]
