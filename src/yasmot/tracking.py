@@ -259,45 +259,80 @@ def get_time_predicate(cur_frame, max_age, pattern, is_time=False):
     return time_predicate
 
 
+class StreamTracker:
+    """Incremental tracker that processes one Frame at a time (foundation for --watch)."""
+
+    def __init__(self, metric=bbdist_track, scale=1.0, max_age=2, framelabel_pattern=None, timestamp=False, velocity=True, dt_ref=0.1):
+        self.metric = metric
+        self.scale = scale
+        self.max_age = max_age
+        self.framelabel_pattern = framelabel_pattern
+        self.timestamp = timestamp
+        self.velocity = velocity
+        self.eff_dt_ref = dt_ref if (timestamp and framelabel_pattern) else None
+
+        self.active_tracks = []
+        self.finished_tracks = []
+        self._frame_history = []
+        self._frame_indices = {}
+
+        if framelabel_pattern:
+            self.time_fn = make_time_fn(framelabel_pattern, is_time=timestamp)
+        else:
+            self.time_fn = lambda frid: self._frame_indices[frid]
+
+    def update(self, frame):
+        """Process a single Frame and return newly expired (stale) tracks."""
+        idx = len(self._frame_history)
+        self._frame_history.append(frame.frameid)
+        self._frame_indices[frame.frameid] = idx
+
+        if not frame.bboxes:
+            return []
+
+        if self.framelabel_pattern:
+            cur_val = self.time_fn(frameid(frame.bboxes[0]))
+            cutoff = cur_val - self.max_age
+            def time_pred(trk): return self.time_fn(frameid(trk.bblist[-1])) >= cutoff
+        else:
+            cur_val = idx
+            valid_fids = set(self._frame_history[max(0, idx - self.max_age):idx])
+            def time_pred(trk): return frameid(trk.bblist[-1]) in valid_fids
+
+        stale = tmatch(
+            frame.bboxes,
+            self.active_tracks,
+            time_pred,
+            self.scale,
+            self.metric,
+            cur_time=cur_val,
+            time_fn=self.time_fn,
+            archive_stale=True,
+            velocity=self.velocity,
+            dt_ref=self.eff_dt_ref,
+        )
+        if stale:
+            self.finished_tracks.extend(reversed(stale))
+        return stale
+
+    def tracks(self):
+        """Return all tracks (active + finished) in standard yasmot order."""
+        return self.active_tracks + list(reversed(self.finished_tracks))
+
+
 def track(frames, metric=bbdist_track, scale=1.0, max_age=2, framelabel_pattern=None, timestamp=False, velocity=True, dt_ref=0.1):
-    active_tracks = []
-    finished_tracks = []
-    if framelabel_pattern:
-        time_fn = make_time_fn(framelabel_pattern, is_time=timestamp)
-    else:
-        frame_indices = {f.frameid: idx for idx, f in enumerate(frames)}
-        def time_fn(frid): return frame_indices[frid]
-
-    eff_dt_ref = dt_ref if (timestamp and framelabel_pattern) else None
-
-    for i, f in enumerate(frames):
-        # print(f'FrameID {f.frameid} boxes {len(f.bboxes)}')
-        # def boxes(ts): return [b for t in ts for b in t.bbpairs]
-        if f.bboxes:
-            if framelabel_pattern:
-                cur_val = time_fn(frameid(f.bboxes[0]))
-                cutoff = cur_val - max_age
-                def time_pred(trk): return time_fn(frameid(trk.bblist[-1])) >= cutoff
-            else:
-                cur_val = i
-                valid_fids = {fr.frameid for fr in frames[max(0, i - max_age):i]}
-                def time_pred(trk): return frameid(trk.bblist[-1]) in valid_fids
-            stale = tmatch(
-                f.bboxes,
-                active_tracks,
-                time_pred,
-                scale,
-                metric,
-                cur_time=cur_val,
-                time_fn=time_fn,
-                archive_stale=True,
-                velocity=velocity,
-                dt_ref=eff_dt_ref,
-            )  # match bboxes to tracks (tmatch)
-            if stale:
-                finished_tracks.extend(reversed(stale))
-        # print(f' --- Tracked boxes: {len(boxes(tracks))}, {len(boxes(old_tracks))}')
-    return active_tracks + list(reversed(finished_tracks))
+    tracker = StreamTracker(
+        metric=metric,
+        scale=scale,
+        max_age=max_age,
+        framelabel_pattern=framelabel_pattern,
+        timestamp=timestamp,
+        velocity=velocity,
+        dt_ref=dt_ref,
+    )
+    for f in frames:
+        tracker.update(f)
+    return tracker.tracks()
 
 
 from math import log

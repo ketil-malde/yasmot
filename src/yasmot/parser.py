@@ -1,7 +1,22 @@
 from os import listdir, mkdir
-from os.path import isdir, exists
+from os.path import isdir, isfile, exists, join, splitext
 import sys
 from yasmot.definitions import BBox, Frame, bbshow
+
+IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.bmp', '.tif', '.tiff'}
+
+
+def list_images(dirname):
+    """Return sorted full paths of image files in dirname."""
+    if not exists(dirname):
+        raise FileNotFoundError(f'No such directory: {dirname}')
+    if not isdir(dirname):
+        raise ValueError(f'Expected an image directory, got file: {dirname}')
+    files = sorted(
+        f for f in listdir(dirname)
+        if isfile(join(dirname, f)) and splitext(f)[1].lower() in IMAGE_EXTS
+    )
+    return [join(dirname, f) for f in files]
 
 # For YOLO-style directories, one file per frame, class first
 # Relative coordinates (0-1). Sequence: center_x center_y width height, y (y is from top of frame)

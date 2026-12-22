@@ -87,7 +87,13 @@ def consensus_frame(tup, scale=1.0, unknown_class=None):
     return Frame(frameid=myframe, bboxes=[bb._replace(cls=select_class(bb.cls)) for bb in mybboxes])
 
 
-def get_frames(files, shape=(1228, 1027), stereo=False, consensus=False, scale=1.0, unknown_class=None):
+def _load_source(fn, shape=(1228, 1027), detector=None):
+    if detector is not None:
+        return detector.predict_dir(fn)
+    return read_frames(fn, shape=shape)
+
+
+def get_frames(files, shape=(1228, 1027), stereo=False, consensus=False, scale=1.0, unknown_class=None, detector=None):
     if consensus and stereo:
         raise ValueError('Unsupported combination of arguments: consensus and stereo cannot both be enabled.')
 
@@ -95,7 +101,7 @@ def get_frames(files, shape=(1228, 1027), stereo=False, consensus=False, scale=1
     # Read in the detections as a stream of stereo frames
     elif stereo:
         if len(files) == 2:
-            [fr_left, fr_right] = [read_frames(f, shape=shape) for f in files]
+            [fr_left, fr_right] = [_load_source(f, shape=shape, detector=detector) for f in files]
             res1 = []
             for t in zip_frames([fr_left, fr_right]):
                 res1.append(merge_frames(t))
@@ -106,7 +112,7 @@ def get_frames(files, shape=(1228, 1027), stereo=False, consensus=False, scale=1
     elif consensus:
         if not files:
             raise ValueError('No files specified.')
-        fs = [read_frames(f, shape=shape) for f in files]
+        fs = [_load_source(f, shape=shape, detector=detector) for f in files]
         res1 = []
         for t in zip_frames(fs):
             res1.append(consensus_frame(t, scale=scale, unknown_class=unknown_class))
@@ -114,7 +120,7 @@ def get_frames(files, shape=(1228, 1027), stereo=False, consensus=False, scale=1
     # Just a regular annotation file/directory
     else:
         if len(files) == 1:
-            res1 = read_frames(files[0], shape=shape)
+            res1 = _load_source(files[0], shape=shape, detector=detector)
         elif len(files) > 1:
             raise ValueError('Too many files, maybe you meant -s or -c?')
         else:

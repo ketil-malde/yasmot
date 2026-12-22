@@ -11,6 +11,7 @@
 #    Extract tracks from video frames/sequential stills
 
 import argparse
+import os
 import statistics
 import sys
 from parse import parse
@@ -20,6 +21,7 @@ from yasmot.tracking import track, summarize_probs, process_tracks
 from yasmot.metrics import bbdist_track, bbdist_stereo, bbdist_pair, get_geometry
 from yasmot.definitions import frameid, bbshow, getcls
 from yasmot.parser import show_frames
+from yasmot.detector import YoloDetector, parse_save_option, save_yolo_labels, save_annotated_images
 
 
 def intpair(s):
@@ -67,6 +69,16 @@ def make_args_parser():
     parser.add_argument('--framelabel-pattern', '-P', default=None, type=str,
                         help="""Pattern to extract the frame number or time from the frame ID.""")
 
+    # YOLO detector mode (run directly on image directories)
+    parser.add_argument('--weights', '-w', default=None, type=str,
+                        help="""Path to YOLO weights file. When specified, FILES are treated as image directories.""")
+    parser.add_argument('--conf', default=0.25, type=float,
+                        help="""Confidence threshold for YOLO detections (used with --weights).""")
+    parser.add_argument('--device', default=None, type=str,
+                        help="""Device for YOLO inference (e.g. 'cpu', '0', 'cuda:0').""")
+    parser.add_argument('--save', default=None, type=str,
+                        help="""Comma-separated outputs to save in image mode: labels,images,conf.""")
+
     # Inputs and outputs
     parser.add_argument('--output', '-o', default=None, type=str, help="""Output file or directory""")
     parser.add_argument('FILES', metavar='FILES', type=str, nargs='*',
@@ -111,6 +123,12 @@ def main():
             tf.close()
             tr.close()
 
+    save_opts = parse_save_option(args.save)
+    if 'images' in save_opts and not args.weights:
+        raise ValueError('--save images requires --weights and image directory inputs.')
+
+    detector = YoloDetector(args.weights, conf=args.conf, device=args.device) if args.weights else None
+
     ##################################################
     # Perform tracking
     input_frames = get_frames(
@@ -120,7 +138,19 @@ def main():
         consensus=args.consensus,
         scale=args.scale,
         unknown_class=args.unknown_class,
+        detector=detector,
     )
+
+    save_base = args.output if args.output is not None else 'yasmot_out'
+    save_conf = 'conf' in save_opts
+    name_to_id = detector.name_to_id if detector is not None else None
+
+    if 'labels' in save_opts:
+        if args.stereo:
+            save_yolo_labels(input_frames, os.path.join(save_base, 'left', 'labels'), save_conf=save_conf, name_to_id=name_to_id, stereo_side=0)
+            save_yolo_labels(input_frames, os.path.join(save_base, 'right', 'labels'), save_conf=save_conf, name_to_id=name_to_id, stereo_side=1)
+        else:
+            save_yolo_labels(input_frames, os.path.join(save_base, 'labels'), save_conf=save_conf, name_to_id=name_to_id)
 
     if args.track:
         # todo: if pattern/enumeration is given, insert empty frames
@@ -198,6 +228,13 @@ def main():
                     line += f'\t{show_geom(get_geom(b[0], b[1]))}'
                 output(line)
 
+        if 'images' in save_opts:
+            if args.stereo:
+                save_annotated_images(fs, args.FILES[0], os.path.join(save_base, 'left', 'images'), save_conf=save_conf, tracked=True, track_labels=track_ann, stereo_side=0)
+                save_annotated_images(fs, args.FILES[1], os.path.join(save_base, 'right', 'images'), save_conf=save_conf, tracked=True, track_labels=track_ann, stereo_side=1)
+            else:
+                save_annotated_images(fs, args.FILES[0], os.path.join(save_base, 'images'), save_conf=save_conf, tracked=True, track_labels=track_ann)
+
     elif args.stereo:  # not tracking, stereo frames
         # just output input_frames (::[Frame])
         header = '#frame_id         \txl\tyl\twl\thl\tlabel_l  \tprob_l\txr\tyr\twr\thr\tlabel_r  \tprob_r\tsimilarity'
@@ -210,8 +247,13 @@ def main():
                 sim = f'{bbdist_stereo(a, b, args.scale):.3f}' if a is not None and b is not None else " n/a"
                 geom = get_geom(a, b) if args.focal_length and args.camera_offset else None
                 output(bbshow((a, b)) + f'\t{sim}\t{show_geom(geom)}')
+        if 'images' in save_opts:
+            save_annotated_images(input_frames, args.FILES[0], os.path.join(save_base, 'left', 'images'), save_conf=save_conf, tracked=False, stereo_side=0)
+            save_annotated_images(input_frames, args.FILES[1], os.path.join(save_base, 'right', 'images'), save_conf=save_conf, tracked=False, stereo_side=1)
     else:
         show_frames(input_frames)
+        if 'images' in save_opts:
+            save_annotated_images(input_frames, args.FILES[0], os.path.join(save_base, 'images'), save_conf=save_conf, tracked=False)
 
     closeup()
 

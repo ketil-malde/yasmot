@@ -23,6 +23,11 @@ dependencies = [
     "scipy",
 ]
 
+[project.optional-dependencies]
+yolo = [
+    "ultralytics",
+]
+
 [project.scripts]
 yasmot = "yasmot.main:main"
 
