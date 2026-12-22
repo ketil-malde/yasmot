@@ -34,6 +34,13 @@ The `-s` option links objects taken with a stereoscopic camera setup.
 Normally tracks will be generated, but the `--no-track` option can be
 specified to only link detections between the cameras, and not in time.
 
+## Calculating 3D coordinates and box widths
+
+You can specify stereo camera properties, including focal width with `-F`,
+distance between the cameras with `-D`, and field of vision horizontally and vertically with `--fovx` and `--fovy`.
+Note that the output will generally only be accurate if objects are clearly visible, not truncated by the edge of the frame
+or occluded.
+
 ## Using pixel-based coordinates
 
 YOLO outputs image coordinates as fractional images, i.e. values range
